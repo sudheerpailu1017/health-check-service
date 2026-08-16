@@ -1,0 +1,16 @@
+{{- if .Values.application.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "health-check-service.fullname" . }}
+  labels:
+    {{- include "health-check-service.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "health-check-service.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}
+{{- end }}

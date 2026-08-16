@@ -1,0 +1,14 @@
+Health Check Service chart
+
+Bundled PostgreSQL staged install:
+1. Install the umbrella release with PostgreSQL enabled and application.enabled=false.
+2. Wait until the PostgreSQL StatefulSet accepts connections.
+3. Apply migrations/001_initial_schema.sql with psql -v ON_ERROR_STOP=1.
+4. Apply any later numbered SQL files exactly once in ascending order.
+5. Upgrade the same release with application.enabled=true.
+
+External PostgreSQL:
+- Make PostgreSQL reachable first.
+- Apply the numbered SQL files directly with psql.
+- Create the external database URL Secret.
+- Install with postgresql.enabled=false and database.existingSecret set.

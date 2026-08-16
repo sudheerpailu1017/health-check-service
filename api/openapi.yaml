@@ -1,0 +1,993 @@
+openapi: 3.1.0
+info:
+  title: Health Check Service API
+  version: 1.0.0
+  description: >-
+    API for registering regional HTTP health-check endpoints and controlling
+    their lifecycle. Endpoint URLs and authorization credentials are never
+    returned in error details.
+  license:
+    name: Unlicensed
+    identifier: UNLICENSED
+servers:
+  - url: /
+    description: Current service origin
+security:
+  - bearerAuth: []
+tags:
+  - name: Probes
+    description: Public liveness and readiness probes.
+  - name: Metrics
+    description: Public Prometheus exposition endpoint.
+  - name: Endpoints
+    description: Authenticated endpoint registration and lifecycle operations.
+  - name: History
+    description: Authenticated endpoint result and state-transition history.
+paths:
+  /healthz:
+    get:
+      tags: [Probes]
+      summary: Read service liveness
+      description: Reports process liveness without querying the datastore.
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          $ref: '#/components/responses/HealthResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /readyz:
+    get:
+      tags: [Probes]
+      summary: Read service readiness
+      description: Reports whether the service and its datastore are ready.
+      operationId: getReadiness
+      security: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ReadyResponse'
+        '503':
+          $ref: '#/components/responses/NotReady'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /metrics:
+    get:
+      tags: [Metrics]
+      summary: Read Prometheus metrics
+      description: Returns the bounded-cardinality Prometheus exposition.
+      operationId: getMetrics
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |-
+                # HELP health_check_requests_total Completed API requests.
+                # TYPE health_check_requests_total counter
+                health_check_requests_total 1
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints:
+    get:
+      tags: [Endpoints]
+      summary: List endpoints
+      description: Returns endpoints in descending creation order.
+      operationId: listEndpoints
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Endpoint page. The items array is never null.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EndpointPage'
+              example:
+                items:
+                  - id: 859caf67-44f6-4d44-9253-754cfa9a7b2f
+                    name: orders
+                    url: https://orders.example.com/health
+                    interval_seconds: 30
+                    expected_status_code: 200
+                    enabled: true
+                    current_state: unknown
+                    next_check_at: '2026-08-15T10:00:00Z'
+                    created_at: '2026-08-15T10:00:00Z'
+                    updated_at: '2026-08-15T10:00:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidQuery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Endpoints]
+      summary: Register an endpoint
+      description: Validates the complete destination policy before storing one endpoint.
+      operationId: createEndpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEndpointRequest'
+            example:
+              name: orders
+              url: https://orders.example.com/health
+              interval_seconds: 30
+              expected_status_code: 200
+      responses:
+        '201':
+          description: Endpoint registered.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+            Location:
+              description: Canonical path of the new endpoint.
+              required: true
+              schema:
+                type: string
+                example: /api/v1/endpoints/859caf67-44f6-4d44-9253-754cfa9a7b2f
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/EndpointAlreadyExists'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EndpointID'
+    get:
+      tags: [Endpoints]
+      summary: Get an endpoint
+      description: Returns the endpoint configuration and latest known state.
+      operationId: getEndpoint
+      responses:
+        '200':
+          description: Endpoint found.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '400':
+          $ref: '#/components/responses/InvalidEndpointID'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Endpoints]
+      summary: Permanently delete an endpoint
+      description: >-
+        Permanently deletes a disabled endpoint and its related history through
+        datastore cascades. This is not a history-only deletion operation.
+      operationId: deleteEndpoint
+      responses:
+        '204':
+          description: Endpoint permanently deleted. The response has no body.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+        '400':
+          $ref: '#/components/responses/InvalidEndpointID'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '409':
+          $ref: '#/components/responses/EndpointMustBeDisabled'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints/{id}/disable:
+    parameters:
+      - $ref: '#/components/parameters/EndpointID'
+    post:
+      tags: [Endpoints]
+      summary: Disable an endpoint
+      description: >-
+        Idempotently disables checks while preserving configuration, results,
+        transitions, current state, and the last checked timestamp.
+      operationId: disableEndpoint
+      responses:
+        '200':
+          description: Endpoint disabled, or already disabled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '400':
+          $ref: '#/components/responses/InvalidEndpointID'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '409':
+          $ref: '#/components/responses/EndpointStateConflict'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints/{id}/enable:
+    parameters:
+      - $ref: '#/components/parameters/EndpointID'
+    post:
+      tags: [Endpoints]
+      summary: Enable an endpoint
+      description: >-
+        Enables a disabled endpoint and schedules an immediate check without
+        changing its preserved current state or last checked timestamp.
+      operationId: enableEndpoint
+      responses:
+        '200':
+          description: Endpoint enabled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '400':
+          $ref: '#/components/responses/InvalidEndpointID'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '409':
+          $ref: '#/components/responses/EndpointStateConflict'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/EndpointID'
+    get:
+      tags: [History]
+      summary: List endpoint check history
+      description: >-
+        Returns authoritative check results in descending (checked_at, id)
+        keyset order. Filters use the exact inclusive-from, exclusive-to
+        interval [from,to); offsets and repeated or unknown parameters are not
+        accepted. The endpoint must still exist, even when it has no results.
+      operationId: listEndpointHistory
+      parameters:
+        - $ref: '#/components/parameters/HistoryFrom'
+        - $ref: '#/components/parameters/HistoryTo'
+        - $ref: '#/components/parameters/HistoryCursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: History page. The items array is never null.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryPage'
+              example:
+                items:
+                  - id: 11111111-1111-1111-1111-111111111111
+                    scheduled_for: '2026-08-15T09:59:59Z'
+                    checked_at: '2026-08-15T10:00:00.123456789Z'
+                    status_code: null
+                    latency_ms: 5000
+                    state: unhealthy
+                    error_type: timeout
+                next_cursor: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwLjEyMzQ1Njc4OVoiLCJpZCI6IjExMTExMTExLTExMTEtMTExMS0xMTExLTExMTExMTExMTExMSJ9
+        '400':
+          $ref: '#/components/responses/InvalidEndpointIDOrQuery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '405':
+          $ref: '#/components/responses/HistoryMethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/endpoints/{id}/transitions:
+    parameters:
+      - $ref: '#/components/parameters/EndpointID'
+    get:
+      tags: [History]
+      summary: List endpoint state transitions
+      description: >-
+        Returns state changes in descending (transitioned_at, id) keyset order.
+        Filters use the exact inclusive-from, exclusive-to interval [from,to);
+        offsets and repeated or unknown parameters are not accepted. The
+        endpoint must still exist, including after all transition rows are gone.
+      operationId: listEndpointTransitions
+      parameters:
+        - $ref: '#/components/parameters/HistoryFrom'
+        - $ref: '#/components/parameters/HistoryTo'
+        - $ref: '#/components/parameters/TransitionCursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Transition page. The items array is never null.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransitionPage'
+              example:
+                items:
+                  - id: 22222222-2222-2222-2222-222222222222
+                    scheduled_for: '2026-08-15T09:59:59Z'
+                    transitioned_at: '2026-08-15T10:00:00.123456789Z'
+                    from_state: unknown
+                    to_state: unhealthy
+                next_cursor: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwLjEyMzQ1Njc4OVoiLCJpZCI6IjIyMjIyMjIyLTIyMjItMjIyMi0yMjIyLTIyMjIyMjIyMjIyMiJ9
+        '400':
+          $ref: '#/components/responses/InvalidEndpointIDOrQuery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/EndpointNotFound'
+        '405':
+          $ref: '#/components/responses/HistoryMethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Static bearer token loaded from the configured Kubernetes Secret.
+  parameters:
+    EndpointID:
+      name: id
+      in: path
+      required: true
+      description: Endpoint UUID.
+      schema:
+        type: string
+        format: uuid
+      example: 859caf67-44f6-4d44-9253-754cfa9a7b2f
+    EndpointCursor:
+      name: cursor
+      in: query
+      required: false
+      description: >-
+        Opaque keyset cursor returned by the preceding endpoint page. Clients
+        must not inspect or construct this value.
+      schema:
+        type: string
+        minLength: 1
+      example: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwWiIsImlkIjoiODU5Y2FmNjctNDRmNi00ZDQ0LTkyNTMtNzU0Y2ZhOWE3YjJmIn0
+    HistoryFrom:
+      name: from
+      in: query
+      required: false
+      description: >-
+        Inclusive UTC RFC 3339 lower bound. When omitted, the stable
+        all-history default is 1970-01-01T00:00:00Z; supplying only this bound
+        leaves the stable upper default unchanged.
+      schema:
+        type: string
+        format: date-time
+        default: '1970-01-01T00:00:00Z'
+      example: '2026-08-15T00:00:00Z'
+    HistoryTo:
+      name: to
+      in: query
+      required: false
+      description: >-
+        Exclusive UTC RFC 3339 upper bound. When omitted, the stable
+        all-history default is 9999-12-31T23:59:59.999999999Z; supplying only
+        this bound leaves the stable lower default unchanged.
+      schema:
+        type: string
+        format: date-time
+        default: '9999-12-31T23:59:59.999999999Z'
+      example: '2026-08-16T00:00:00Z'
+    HistoryCursor:
+      name: cursor
+      in: query
+      required: false
+      description: >-
+        Opaque history keyset cursor returned by the preceding history page.
+        It is specific to checked_at result ordering and must not be inspected
+        or constructed by clients.
+      schema:
+        type: string
+        minLength: 1
+      example: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwWiIsImlkIjoiODU5Y2FmNjctNDRmNi00ZDQ0LTkyNTMtNzU0Y2ZhOWE3YjJmIn0
+    TransitionCursor:
+      name: cursor
+      in: query
+      required: false
+      description: >-
+        Opaque transition keyset cursor returned by the preceding transition
+        page. It is specific to transitioned_at ordering and must not be
+        inspected or constructed by clients.
+      schema:
+        type: string
+        minLength: 1
+      example: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwWiIsImlkIjoiODU5Y2FmNjctNDRmNi00ZDQ0LTkyNTMtNzU0Y2ZhOWE3YjJmIn0
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of records in the page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+      example: 50
+  headers:
+    RequestID:
+      description: Validated incoming or server-generated request identifier.
+      required: true
+      schema:
+        type: string
+        maxLength: 128
+      example: 01a004c6-89e2-7e70-aac6-ec93467551c6
+    Allow:
+      description: Comma-separated methods supported by the matched route.
+      required: true
+      schema:
+        type: string
+      example: GET, POST
+  schemas:
+    CreateEndpointRequest:
+      type: object
+      additionalProperties: false
+      required: [url, interval_seconds, expected_status_code]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          description: >-
+            Optional display name. Surrounding Unicode whitespace is trimmed;
+            blank input is stored as empty and omitted from responses.
+          example: orders
+        url:
+          type: string
+          format: uri
+          minLength: 1
+          pattern: '^[Hh][Tt][Tt][Pp][Ss]?://'
+          description: >-
+            Absolute HTTP or HTTPS destination without credentials. Loopback,
+            link-local, unspecified, multicast, and cloud-metadata destinations
+            are rejected; private RFC1918 destinations are allowed.
+          example: https://orders.example.com/health
+        interval_seconds:
+          type: integer
+          minimum: 5
+          maximum: 86400
+          example: 30
+        expected_status_code:
+          type: integer
+          minimum: 100
+          maximum: 599
+          example: 200
+    Endpoint:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - url
+        - interval_seconds
+        - expected_status_code
+        - enabled
+        - current_state
+        - next_check_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 859caf67-44f6-4d44-9253-754cfa9a7b2f
+        name:
+          type: string
+          maxLength: 120
+          description: Trimmed display name; omitted when empty.
+          example: orders
+        url:
+          type: string
+          format: uri
+          example: https://orders.example.com/health
+        interval_seconds:
+          type: integer
+          minimum: 5
+          maximum: 86400
+          example: 30
+        expected_status_code:
+          type: integer
+          minimum: 100
+          maximum: 599
+          example: 200
+        enabled:
+          type: boolean
+          example: true
+        disabled_at:
+          type: string
+          format: date-time
+          description: UTC disable time; omitted while enabled.
+          example: '2026-08-15T10:05:00Z'
+        last_checked_at:
+          type: string
+          format: date-time
+          description: UTC time of the latest authoritative check; omitted before the first check.
+          example: '2026-08-15T10:04:30.123456789Z'
+        current_state:
+          $ref: '#/components/schemas/HealthState'
+        next_check_at:
+          type: string
+          format: date-time
+          description: Next scheduled check time in UTC.
+          example: '2026-08-15T10:05:00Z'
+        created_at:
+          type: string
+          format: date-time
+          description: Creation time in UTC.
+          example: '2026-08-15T10:00:00Z'
+        updated_at:
+          type: string
+          format: date-time
+          description: Last configuration or lifecycle update time in UTC.
+          example: '2026-08-15T10:05:00.123456789Z'
+    EndpointPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Endpoint'
+    HistoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, scheduled_for, checked_at, status_code, latency_ms, state, error_type]
+      oneOf:
+        - title: Healthy HTTP result
+          properties:
+            state:
+              const: healthy
+            status_code:
+              type: integer
+              minimum: 100
+              maximum: 599
+            error_type:
+              const: ''
+        - title: Unhealthy HTTP result
+          properties:
+            state:
+              const: unhealthy
+            status_code:
+              type: integer
+              minimum: 100
+              maximum: 599
+            error_type:
+              const: none
+        - title: Unhealthy transport result
+          properties:
+            state:
+              const: unhealthy
+            status_code:
+              type: 'null'
+            error_type:
+              type: string
+              enum: [timeout, dns, connection, tls, internal]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduled_for:
+          type: string
+          format: date-time
+          description: Scheduled occurrence time in UTC.
+        checked_at:
+          type: string
+          format: date-time
+          description: Authoritative check completion time in UTC.
+        status_code:
+          type: [integer, 'null']
+          minimum: 100
+          maximum: 599
+          description: HTTP status, or null when no response was received.
+        latency_ms:
+          type: integer
+          format: int64
+          minimum: 0
+        state:
+          type: string
+          enum: [healthy, unhealthy]
+        error_type:
+          type: string
+          enum: ['', none, timeout, dns, connection, tls, internal]
+          description: Bounded result category; never a raw error message.
+    HistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryItem'
+        next_cursor:
+          type: string
+          minLength: 1
+          description: Opaque history cursor for the next page; omitted at the end.
+          example: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwWiIsImlkIjoiODU5Y2FmNjctNDRmNi00ZDQ0LTkyNTMtNzU0Y2ZhOWE3YjJmIn0
+    TransitionItem:
+      type: object
+      additionalProperties: false
+      required: [id, scheduled_for, transitioned_at, from_state, to_state]
+      oneOf:
+        - properties:
+            from_state:
+              const: unknown
+            to_state:
+              const: healthy
+        - properties:
+            from_state:
+              const: unknown
+            to_state:
+              const: unhealthy
+        - properties:
+            from_state:
+              const: healthy
+            to_state:
+              const: unknown
+        - properties:
+            from_state:
+              const: healthy
+            to_state:
+              const: unhealthy
+        - properties:
+            from_state:
+              const: unhealthy
+            to_state:
+              const: unknown
+        - properties:
+            from_state:
+              const: unhealthy
+            to_state:
+              const: healthy
+      properties:
+        id:
+          type: string
+          format: uuid
+        scheduled_for:
+          type: string
+          format: date-time
+          description: Scheduled occurrence time in UTC.
+        transitioned_at:
+          type: string
+          format: date-time
+          description: State-transition time in UTC.
+        from_state:
+          $ref: '#/components/schemas/HealthState'
+        to_state:
+          $ref: '#/components/schemas/HealthState'
+    TransitionPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransitionItem'
+        next_cursor:
+          type: string
+          minLength: 1
+          description: Opaque transition cursor for the next page; omitted at the end.
+          example: eyJ0aW1lc3RhbXAiOiIyMDI2LTA4LTE1VDEwOjAwOjAwWiIsImlkIjoiODU5Y2FmNjctNDRmNi00ZDQ0LTkyNTMtNzU0Y2ZhOWE3YjJmIn0
+    HealthState:
+      type: string
+      enum: [unknown, healthy, unhealthy]
+      example: unknown
+    StatusResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              minLength: 1
+            message:
+              type: string
+              minLength: 1
+    UnauthorizedErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: unauthorized, message: authentication required}
+    InvalidRequestErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: invalid_request, message: invalid request}
+    InvalidQueryErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: invalid_query, message: invalid query}
+    InvalidEndpointIDErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: invalid_endpoint_id, message: invalid endpoint ID}
+    EndpointNotFoundErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: endpoint_not_found, message: endpoint not found}
+    EndpointAlreadyExistsErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: endpoint_already_exists, message: endpoint already exists}
+    EndpointStateConflictErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: endpoint_state_conflict, message: endpoint state conflict}
+    EndpointMustBeDisabledErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: endpoint_must_be_disabled, message: endpoint must be disabled}
+    MethodNotAllowedErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: method_not_allowed, message: method not allowed}
+    NotReadyErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: not_ready, message: service is not ready}
+    InternalErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ErrorEnvelope'
+        - const:
+            error: {code: internal_error, message: internal server error}
+  responses:
+    HealthResponse:
+      description: Service process is live.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StatusResponse'
+          example: {status: ok}
+    ReadyResponse:
+      description: Service and datastore are ready.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StatusResponse'
+          example: {status: ready}
+    Unauthorized:
+      description: A valid bearer token was not supplied.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        WWW-Authenticate:
+          description: Required authentication scheme.
+          required: true
+          schema:
+            type: string
+            const: Bearer
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UnauthorizedErrorEnvelope'
+          example:
+            error: {code: unauthorized, message: authentication required}
+    InvalidRequest:
+      description: The JSON object, input values, or destination policy are invalid.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InvalidRequestErrorEnvelope'
+          example:
+            error: {code: invalid_request, message: invalid request}
+    InvalidQuery:
+      description: A query parameter is malformed, repeated, unknown, or outside its bounds.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InvalidQueryErrorEnvelope'
+          example:
+            error: {code: invalid_query, message: invalid query}
+    InvalidEndpointIDOrQuery:
+      description: The endpoint UUID or one of the strict query parameters is invalid.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/InvalidEndpointIDErrorEnvelope'
+              - $ref: '#/components/schemas/InvalidQueryErrorEnvelope'
+          examples:
+            invalid_endpoint_id:
+              summary: Malformed or nil endpoint UUID.
+              value:
+                error: {code: invalid_endpoint_id, message: invalid endpoint ID}
+            invalid_query:
+              summary: Malformed, empty, repeated, unknown, or out-of-range query.
+              value:
+                error: {code: invalid_query, message: invalid query}
+    InvalidEndpointID:
+      description: The endpoint identifier is not a UUID.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InvalidEndpointIDErrorEnvelope'
+          example:
+            error: {code: invalid_endpoint_id, message: invalid endpoint ID}
+    EndpointNotFound:
+      description: The endpoint does not exist or has been permanently deleted.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EndpointNotFoundErrorEnvelope'
+          example:
+            error: {code: endpoint_not_found, message: endpoint not found}
+    EndpointAlreadyExists:
+      description: An endpoint with the same normalized URL already exists.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EndpointAlreadyExistsErrorEnvelope'
+          example:
+            error: {code: endpoint_already_exists, message: endpoint already exists}
+    EndpointStateConflict:
+      description: The requested lifecycle transition conflicts with the current state.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EndpointStateConflictErrorEnvelope'
+          example:
+            error: {code: endpoint_state_conflict, message: endpoint state conflict}
+    EndpointMustBeDisabled:
+      description: The endpoint must be disabled before permanent deletion.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/EndpointMustBeDisabledErrorEnvelope'
+          example:
+            error: {code: endpoint_must_be_disabled, message: endpoint must be disabled}
+    MethodNotAllowed:
+      description: The path exists, but not for the requested method.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Allow:
+          $ref: '#/components/headers/Allow'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MethodNotAllowedErrorEnvelope'
+          example:
+            error: {code: method_not_allowed, message: method not allowed}
+    HistoryMethodNotAllowed:
+      description: This history path supports only GET.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Allow:
+          description: Exact method supported by this history path.
+          required: true
+          schema:
+            type: string
+            const: GET
+          example: GET
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MethodNotAllowedErrorEnvelope'
+          example:
+            error: {code: method_not_allowed, message: method not allowed}
+    NotReady:
+      description: The service is shutting down or the datastore is unavailable.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotReadyErrorEnvelope'
+          example:
+            error: {code: not_ready, message: service is not ready}
+    InternalError:
+      description: An internal operation failed; private details are redacted.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InternalErrorEnvelope'
+          example:
+            error: {code: internal_error, message: internal server error}

@@ -1,0 +1,126 @@
+application:
+  enabled: false
+  image:
+    repository: 25731/health-check-service
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+http:
+  address: ":8080"
+
+database:
+  existingSecret: ""
+  secretKeys:
+    url: database-url
+
+auth:
+  existingSecret: ""
+  secretKeys:
+    bearerToken: api-bearer-token
+
+checker:
+  workerCount: 20
+  outboundRPS: 0
+  maxClaimBatchSize: 20
+  requestTimeout: 5s
+  pollJitter: 200ms
+  emptyPollMaxBackoff: 2s
+  dbRetryInitial: 200ms
+  dbRetryMax: 2s
+
+shutdown:
+  timeout: 10s
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 30
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+probes:
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+  liveness:
+    initialDelaySeconds: 10
+    periodSeconds: 20
+    timeoutSeconds: 2
+    failureThreshold: 3
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+topologySpreadConstraints:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+
+affinity:
+  podAntiAffinity:
+    enabled: true
+
+observability:
+  serviceMonitor:
+    enabled: true
+    additionalLabels:
+      release: observability-addon
+  prometheusRule:
+    enabled: false
+
+retention:
+  enabled: false
+  schedule: "0 3 * * *"
+  historyDays: 90
+  disabledHistoryDays: 90
+  batchSize: 5000
+  image:
+    repository: postgres
+    tag: "18-alpine"
+    pullPolicy: IfNotPresent
+
+postgresql:
+  enabled: true
+  image:
+    repository: postgres
+    tag: "18-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    username: healthcheck
+    database: healthcheck
+    existingSecret: ""
+    secretKeys:
+      password: password
+      databaseURL: database-url
+  service:
+    port: 5432
+  persistence:
+    enabled: true
+    size: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

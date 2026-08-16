@@ -1,0 +1,19 @@
+{{- if .Values.application.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "health-check-service.fullname" . }}
+  labels:
+    {{- include "health-check-service.labels" . | nindent 4 }}
+data:
+  HTTP_ADDRESS: {{ .Values.http.address | quote }}
+  WORKER_COUNT: {{ .Values.checker.workerCount | quote }}
+  OUTBOUND_RPS: {{ .Values.checker.outboundRPS | default 0 | quote }}
+  MAX_CLAIM_BATCH_SIZE: {{ .Values.checker.maxClaimBatchSize | quote }}
+  REQUEST_TIMEOUT: {{ .Values.checker.requestTimeout | quote }}
+  POLL_JITTER: {{ .Values.checker.pollJitter | quote }}
+  EMPTY_POLL_MAX_BACKOFF: {{ .Values.checker.emptyPollMaxBackoff | quote }}
+  DB_RETRY_INITIAL: {{ .Values.checker.dbRetryInitial | quote }}
+  DB_RETRY_MAX: {{ .Values.checker.dbRetryMax | quote }}
+  SHUTDOWN_TIMEOUT: {{ .Values.shutdown.timeout | quote }}
+{{- end }}

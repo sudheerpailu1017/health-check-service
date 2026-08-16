@@ -1,0 +1,64 @@
+{{- if .Values.observability.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "health-check-service.fullname" . }}
+  labels:
+    {{- include "health-check-service.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: health-check-service
+      rules:
+        - alert: HealthCheckServiceDatabaseDown
+          expr: healthcheck_db_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Health check service database is unavailable
+        - alert: HealthCheckServiceSchedulerLagWarning
+          expr: max(healthcheck_scheduler_lag_seconds) > 10
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: Health check scheduler lag exceeds 10 seconds
+        - alert: HealthCheckServiceSchedulerLagCritical
+          expr: max(healthcheck_scheduler_lag_seconds) > 30
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Health check scheduler lag exceeds 30 seconds
+        - alert: HealthCheckServicePersistenceFailuresWarning
+          expr: sum(increase(healthcheck_result_persist_errors_total[5m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Health check result persistence is failing
+        - alert: HealthCheckServicePersistenceFailuresCritical
+          expr: sum(increase(healthcheck_result_persist_errors_total[5m])) >= 10
+          labels:
+            severity: critical
+          annotations:
+            summary: Health check result persistence is repeatedly failing
+        - alert: HealthCheckServiceDBPoolSaturation
+          expr: sum(healthcheck_db_pool_max_open_connections) > 0 and (sum(healthcheck_db_pool_open_connections) / sum(healthcheck_db_pool_max_open_connections)) > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Health check service database pool is over 80 percent utilized
+        - alert: HealthCheckServiceDBPoolWaits
+          expr: sum(increase(healthcheck_db_pool_wait_count_total[5m])) > 10
+          labels:
+            severity: warning
+          annotations:
+            summary: Health check service database pool waits are elevated
+        - alert: HealthCheckServiceLeaseExpirations
+          expr: sum(increase(healthcheck_lease_expired_total[10m])) >= 5
+          labels:
+            severity: warning
+          annotations:
+            summary: Health check result leases are expiring
+{{- end }}

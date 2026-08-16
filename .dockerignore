@@ -1,0 +1,7 @@
+.git
+.superpowers
+bin
+tmp
+*.test
+coverage.out
+deploy/helm/health-check-service/charts/*.tgz

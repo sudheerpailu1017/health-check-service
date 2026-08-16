@@ -1,0 +1,119 @@
+{{- if .Values.retention.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "health-check-service.retentionName" . }}
+  labels:
+    {{- include "health-check-service.labels" . | nindent 4 }}
+data:
+  run-retention.sh: |
+    #!/bin/sh
+    set -eu
+
+    : "${DATABASE_URL:?DATABASE_URL is required}"
+    : "${HISTORY_DAYS:?HISTORY_DAYS is required}"
+    : "${DISABLED_HISTORY_DAYS:?DISABLED_HISTORY_DAYS is required}"
+    : "${BATCH_SIZE:?BATCH_SIZE is required}"
+
+    count_nonempty_lines() {
+      if [ -z "${1}" ]; then
+        echo 0
+        return 0
+      fi
+      printf '%s\n' "${1}" | awk 'NF { n++ } END { print n+0 }'
+    }
+
+    echo "retention start history_days=${HISTORY_DAYS} disabled_history_days=${DISABLED_HISTORY_DAYS} batch_size=${BATCH_SIZE}"
+
+    # Job 1: rolling age-based delete for raw results and transitions (same HISTORY_DAYS).
+    deleted=1
+    total_results=0
+    while [ "${deleted}" -gt 0 ]; do
+      batch_output="$(psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -qAtc "
+        WITH doomed AS (
+          SELECT id FROM check_results
+          WHERE checked_at < now() - make_interval(days => ${HISTORY_DAYS})
+          ORDER BY checked_at, id
+          LIMIT ${BATCH_SIZE}
+        )
+        DELETE FROM check_results c
+        USING doomed
+        WHERE c.id = doomed.id
+        RETURNING 1")"
+      deleted="$(count_nonempty_lines "${batch_output}")"
+      total_results=$((total_results + deleted))
+      echo "job1 check_results batch_deleted=${deleted}"
+    done
+
+    deleted=1
+    total_transitions=0
+    while [ "${deleted}" -gt 0 ]; do
+      batch_output="$(psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -qAtc "
+        WITH doomed AS (
+          SELECT id FROM state_transitions
+          WHERE transitioned_at < now() - make_interval(days => ${HISTORY_DAYS})
+          ORDER BY transitioned_at, id
+          LIMIT ${BATCH_SIZE}
+        )
+        DELETE FROM state_transitions t
+        USING doomed
+        WHERE t.id = doomed.id
+        RETURNING 1")"
+      deleted="$(count_nonempty_lines "${batch_output}")"
+      total_transitions=$((total_transitions + deleted))
+      echo "job1 state_transitions batch_deleted=${deleted}"
+    done
+
+    # Job 2: wipe history for long-disabled endpoints; keep endpoint rows.
+    deleted=1
+    disabled_results=0
+    while [ "${deleted}" -gt 0 ]; do
+      batch_output="$(psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -qAtc "
+        WITH targets AS (
+          SELECT id FROM endpoints
+          WHERE enabled = false
+            AND disabled_at IS NOT NULL
+            AND disabled_at < now() - make_interval(days => ${DISABLED_HISTORY_DAYS})
+        ), doomed AS (
+          SELECT c.id
+          FROM check_results c
+          JOIN targets t ON t.id = c.endpoint_id
+          ORDER BY c.checked_at, c.id
+          LIMIT ${BATCH_SIZE}
+        )
+        DELETE FROM check_results c
+        USING doomed
+        WHERE c.id = doomed.id
+        RETURNING 1")"
+      deleted="$(count_nonempty_lines "${batch_output}")"
+      disabled_results=$((disabled_results + deleted))
+      echo "job2 check_results batch_deleted=${deleted}"
+    done
+
+    deleted=1
+    disabled_transitions=0
+    while [ "${deleted}" -gt 0 ]; do
+      batch_output="$(psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -qAtc "
+        WITH targets AS (
+          SELECT id FROM endpoints
+          WHERE enabled = false
+            AND disabled_at IS NOT NULL
+            AND disabled_at < now() - make_interval(days => ${DISABLED_HISTORY_DAYS})
+        ), doomed AS (
+          SELECT s.id
+          FROM state_transitions s
+          JOIN targets t ON t.id = s.endpoint_id
+          ORDER BY s.transitioned_at, s.id
+          LIMIT ${BATCH_SIZE}
+        )
+        DELETE FROM state_transitions s
+        USING doomed
+        WHERE s.id = doomed.id
+        RETURNING 1")"
+      deleted="$(count_nonempty_lines "${batch_output}")"
+      disabled_transitions=$((disabled_transitions + deleted))
+      echo "job2 state_transitions batch_deleted=${deleted}"
+    done
+
+    echo "retention complete job1_results=${total_results} job1_transitions=${total_transitions} job2_results=${disabled_results} job2_transitions=${disabled_transitions}"
+{{- end }}

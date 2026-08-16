@@ -1,0 +1,27 @@
+image:
+  repository: postgres
+  tag: "18-alpine"
+  pullPolicy: IfNotPresent
+
+auth:
+  username: healthcheck
+  database: healthcheck
+  existingSecret: ""
+  secretKeys:
+    password: password
+    databaseURL: database-url
+
+service:
+  port: 5432
+
+persistence:
+  enabled: true
+  size: 8Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

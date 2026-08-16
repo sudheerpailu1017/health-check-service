@@ -1,0 +1,11 @@
+apiVersion: v2
+name: health-check-service
+description: Umbrella chart for the health check service and optional local PostgreSQL
+type: application
+version: 0.1.0
+appVersion: "dev"
+dependencies:
+  - name: postgresql
+    version: 0.1.0
+    repository: "file://charts/postgresql"
+    condition: postgresql.enabled

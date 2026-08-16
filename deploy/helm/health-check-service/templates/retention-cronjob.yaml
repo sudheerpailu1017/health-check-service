@@ -1,0 +1,70 @@
+{{- if .Values.retention.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "health-check-service.retentionName" . }}
+  labels:
+    {{- include "health-check-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: retention
+spec:
+  schedule: {{ .Values.retention.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- include "health-check-service.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: retention
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: retention
+              image: "{{ .Values.retention.image.repository }}:{{ .Values.retention.image.tag }}"
+              imagePullPolicy: {{ .Values.retention.image.pullPolicy }}
+              command: ["/bin/sh", "/scripts/run-retention.sh"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "health-check-service.databaseSecretName" . }}
+                      key: {{ include "health-check-service.databaseSecretKey" . }}
+                - name: HISTORY_DAYS
+                  value: {{ .Values.retention.historyDays | quote }}
+                - name: DISABLED_HISTORY_DAYS
+                  value: {{ .Values.retention.disabledHistoryDays | quote }}
+                - name: BATCH_SIZE
+                  value: {{ .Values.retention.batchSize | quote }}
+              volumeMounts:
+                - name: retention-scripts
+                  mountPath: /scripts
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+          volumes:
+            - name: retention-scripts
+              configMap:
+                name: {{ include "health-check-service.retentionName" . }}
+                defaultMode: 0555
+{{- end }}
